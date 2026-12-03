@@ -1,0 +1,56 @@
+name: BARRY PRO - Build APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Télécharger le dépôt
+        uses: actions/checkout@v4
+
+      - name: Extraire le projet BARRY PRO
+        run: |
+          unzip -q BARRY-PRO-CLOUD-READY-REVISION-8.zip -d extracted
+          ROOT=$(find extracted -name package.json -not -path '*/node_modules/*' | head -n 1 | xargs dirname)
+          test -n "$ROOT"
+          cp -a "$ROOT"/. .
+
+      - name: Installer Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Installer les dépendances
+        run: npm install
+
+      - name: Installer Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Installer Android
+        run: |
+          npm install @capacitor/core@9 @capacitor/android@9 @capacitor/cli@9
+          npm run build
+          npx cap add android
+          npx cap sync android
+
+      - name: Construire APK
+        run: |
+          cd android
+          chmod +x gradlew
+          ./gradlew assembleDebug
+
+      - name: Publier APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: BARRY-PRO-Android
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          retention-days: 14
