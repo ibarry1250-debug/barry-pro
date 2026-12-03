@@ -1,56 +1,90 @@
-name: BARRY PRO - Build APK
+
+name: Prepare BARRY PRO for Render
 
 on:
   workflow_dispatch:
-  push:
-    branches:
-      - main
+
+permissions:
+  contents: write
 
 jobs:
-  build:
+  prepare:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Télécharger le dépôt
+      - name: Checkout repository
         uses: actions/checkout@v4
-
-      - name: Extraire le projet BARRY PRO
-        run: |
-          unzip -q BARRY-PRO-CLOUD-READY-REVISION-8.zip -d extracted
-          ROOT=$(find extracted -name package.json -not -path '*/node_modules/*' | head -n 1 | xargs dirname)
-          test -n "$ROOT"
-          cp -a "$ROOT"/. .
-
-      - name: Installer Node.js
-        uses: actions/setup-node@v4
         with:
-          node-version: 24
+          ref: main
 
-      - name: Installer les dépendances
-        run: npm install
-
-      - name: Installer Java
-        uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: 21
-
-      - name: Installer Android
+      - name: Extract BARRY PRO source
+        shell: bash
         run: |
-          npm install @capacitor/core@9 @capacitor/android@9 @capacitor/cli@9
+          set -euo pipefail
+
+          ARCHIVE="BARRY-PRO-CLOUD-READY-REVISION-8.zip"
+          test -f "$ARCHIVE" || {
+            echo "Archive not found: $ARCHIVE"
+            exit 1
+          }
+
+          mkdir -p /tmp/barry-source
+          unzip -q "$ARCHIVE" -d /tmp/barry-source
+
+          PROJECT_DIR="$(find /tmp/barry-source -type f -name package.json -not -path '*/node_modules/*' -print -quit | xargs -r dirname)"
+
+          test -n "$PROJECT_DIR" || {
+            echo "package.json not found in archive"
+            exit 1
+          }
+
+          echo "Source found: $PROJECT_DIR"
+
+          rsync -a \
+            --exclude='.git' \
+            --exclude='.github' \
+            --exclude='node_modules' \
+            --exclude='dist' \
+            --exclude='cache' \
+            "$PROJECT_DIR"/ .
+
+          rm -rf node_modules dist cache
+          find . -type f \( -name '.env' -o -name '.env.*' \) ! -name '.env.example' -delete
+
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+
+          p = Path("server.cjs")
+          if not p.exists():
+              raise SystemExit("server.cjs not found")
+
+          s = p.read_text()
+          s = re.sub(
+              r'app\.listen\(\s*3001',
+              'app.listen(process.env.PORT || 3001',
+              s
+          )
+          p.write_text(s)
+          PY
+
+          test -f package.json
+          test -f server.cjs
+
+      - name: Install and build
+        run: |
+          npm install
           npm run build
-          npx cap add android
-          npx cap sync android
 
-      - name: Construire APK
+      - name: Commit prepared source
         run: |
-          cd android
-          chmod +x gradlew
-          ./gradlew assembleDebug
-
-      - name: Publier APK
-        uses: actions/upload-artifact@v4
-        with:
-          name: BARRY-PRO-Android
-          path: android/app/build/outputs/apk/debug/app-debug.apk
-          retention-days: 14
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          if ! git diff --cached --quiet; then
+            git commit -m "Prepare BARRY PRO for Render"
+            git push origin main
+          else
+            echo "No changes to commit"
+          fi
+          
